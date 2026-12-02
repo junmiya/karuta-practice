@@ -17,13 +17,21 @@ export function splitInto3Lines(text: string): string[] {
 
 /**
  * Split text into fixed-length lines (for torifuda display)
+ *
+ * 取札は実物と同じ3列まで。はみ出す文字は最後の列に入れる
+ * （16文字の21番は「ありあけの／つきをまち／いでつるかな」）。
  * @param text - Text to split
  * @param charsPerLine - Number of characters per line (default: 5)
+ * @param maxLines - Maximum number of lines; the last line takes the rest (default: 3)
  */
-export function splitIntoFixedLines(text: string, charsPerLine = 5): string[] {
+export function splitIntoFixedLines(text: string, charsPerLine = 5, maxLines = 3): string[] {
   const cleaned = removeSpaces(text);
   const lines: string[] = [];
   for (let i = 0; i < cleaned.length; i += charsPerLine) {
+    if (lines.length === maxLines - 1) {
+      lines.push(cleaned.slice(i));
+      break;
+    }
     lines.push(cleaned.slice(i, i + charsPerLine));
   }
   return lines;
