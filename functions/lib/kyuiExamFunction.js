@@ -51,16 +51,21 @@ exports.submitKyuiExam = functions
     }
     const uid = context.auth.uid;
     const { kimarijiFuda, questionCount, correctCount, totalElapsedMs, allCards } = data;
-    if (!questionCount || questionCount < 1) {
+    if (!Number.isInteger(questionCount) || questionCount < 1) {
         throw new functions.https.HttpsError('invalid-argument', 'questionCountが必要です');
     }
-    // T4 acceptance: 50枚超過 or 10分(600秒)超過は不合格
-    if (questionCount > 50) {
-        throw new functions.https.HttpsError('invalid-argument', '出題数は最大50問です');
+    // 全札検定も50首を出題する（MAX_KYUI_EXAM_QUESTIONS）
+    if (questionCount > ruleEngine_1.MAX_KYUI_EXAM_QUESTIONS) {
+        throw new functions.https.HttpsError('invalid-argument', `出題数は最大${ruleEngine_1.MAX_KYUI_EXAM_QUESTIONS}問です`);
     }
-    if (totalElapsedMs > 600_000) {
-        throw new functions.https.HttpsError('invalid-argument', '検定の制限時間(10分)を超過しています');
+    if (!Number.isInteger(correctCount) || correctCount < 0 || correctCount > questionCount) {
+        throw new functions.https.HttpsError('invalid-argument', 'correctCountが不正です');
     }
+    if (typeof totalElapsedMs !== 'number' || !Number.isFinite(totalElapsedMs) || totalElapsedMs < 0) {
+        throw new functions.https.HttpsError('invalid-argument', 'totalElapsedMsが不正です');
+    }
+    // 制限時間（出題数に応じて10〜15分）を超えた検定は不合格として記録する（evaluateKyuiPromotion で判定）
+    const timedOut = (0, ruleEngine_1.isKyuiExamTimedOut)({ questionCount, totalElapsedMs });
     try {
         // Get ruleset and user progress
         const ruleset = await (0, rulesetService_1.getRuleset)();
@@ -105,6 +110,8 @@ exports.submitKyuiExam = functions
             currentLevel: result.newLevel,
             danEligible: result.danEligible,
             passRate: Math.round(passRate * 10) / 10,
+            timedOut,
+            timeLimitMs: (0, ruleEngine_1.kyuiExamTimeLimitMs)(questionCount),
         };
     }
     catch (error) {

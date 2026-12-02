@@ -171,6 +171,20 @@ export const KYUI_EXAM_CONFIG: Record<KyuiLevel, {
 };
 
 /**
+ * 全札検定（五級→六級）の出題数。100首から重複なしで50首を出題する。
+ * サーバーの出題数上限・六級の必要出題数（functions/src/lib/ruleEngine.ts の MAX_KYUI_EXAM_QUESTIONS）と同じ値
+ */
+export const KYUI_ALL_CARDS_QUESTION_COUNT = 50;
+
+/**
+ * 級位検定の制限時間（分）: 1問18秒を分単位に切り上げ、最短10分（50問=15分）。
+ * functions/src/lib/ruleEngine.ts の kyuiExamTimeLimitMs と同じ計算
+ */
+export function kyuiExamTimeLimitMinutes(questionCount: number): number {
+  return Math.max(10, Math.ceil((questionCount * 18) / 60));
+}
+
+/**
  * 旧ID→新IDマッピング（Firestore既存データ対応）
  */
 const LEGACY_KYUI_ID_MAP: Record<string, KyuiLevel> = {

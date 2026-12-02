@@ -1,8 +1,10 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.DEFAULT_KYUI_REQUIREMENTS = void 0;
+exports.MAX_KYUI_EXAM_QUESTIONS = exports.DEFAULT_KYUI_REQUIREMENTS = void 0;
 exports.determineSeason = determineSeason;
 exports.determineTier = determineTier;
+exports.kyuiExamTimeLimitMs = kyuiExamTimeLimitMs;
+exports.isKyuiExamTimedOut = isKyuiExamTimedOut;
 exports.resolveKyuiRequirements = resolveKyuiRequirements;
 exports.evaluateKyuiPromotion = evaluateKyuiPromotion;
 exports.evaluateDanPromotion = evaluateDanPromotion;
@@ -64,6 +66,26 @@ exports.DEFAULT_KYUI_REQUIREMENTS = [
     { level: 'gokyu', label: '五級', kimarijiFuda: 5, questionCount: 10, passRate: 80, allCards: false },
     { level: 'rokkyu', label: '六級', kimarijiFuda: null, questionCount: 50, passRate: 90, allCards: true },
 ];
+/**
+ * 1回の検定の最大出題数。全札検定（五級→六級）は100首から50首を出題する。
+ * apps/web/src/types/utaawase.ts の KYUI_ALL_CARDS_QUESTION_COUNT と同じ値にする
+ */
+exports.MAX_KYUI_EXAM_QUESTIONS = 50;
+/** 制限時間: 1問あたり18秒（50問で15分）、最短10分 */
+const KYUI_EXAM_SECONDS_PER_QUESTION = 18;
+const KYUI_EXAM_MIN_TIME_LIMIT_MINUTES = 10;
+/**
+ * 検定の制限時間（ミリ秒）。分単位に切り上げる（7問=10分, 37問=12分, 42問=13分, 50問=15分）。
+ * apps/web/src/types/utaawase.ts の kyuiExamTimeLimitMinutes と同じ計算
+ */
+function kyuiExamTimeLimitMs(questionCount) {
+    const minutes = Math.max(KYUI_EXAM_MIN_TIME_LIMIT_MINUTES, Math.ceil((questionCount * KYUI_EXAM_SECONDS_PER_QUESTION) / 60));
+    return minutes * 60_000;
+}
+/** 制限時間を超えたか */
+function isKyuiExamTimedOut(examData) {
+    return examData.totalElapsedMs > kyuiExamTimeLimitMs(examData.questionCount);
+}
 /** ルールセットの級位条件を新IDにそろえる（旧IDのルールセットにも対応） */
 function resolveKyuiRequirements(ruleset) {
     const reqs = ruleset.kyuiRequirements ?? [];
@@ -88,7 +110,7 @@ function normalizeKyuiLevel(level) {
 function requiredQuestionCount(requirement) {
     const n = Number(requirement.questionCount) || 0;
     if (requirement.allCards)
-        return Math.min(n, 100);
+        return Math.min(n, exports.MAX_KYUI_EXAM_QUESTIONS);
     const k = requirement.kimarijiFuda == null ? null : Number(requirement.kimarijiFuda);
     if (k !== null && k >= 1 && k <= KIMARIJI_POEM_COUNTS.length) {
         return Math.min(n, KIMARIJI_POEM_COUNTS[k - 1]);
@@ -122,7 +144,8 @@ function evaluateKyuiPromotion(currentLevel, examData, ruleset) {
         ? examData.allCards
         : requirement.kimarijiFuda == null || Number(examData.kimarijiFuda) === Number(requirement.kimarijiFuda);
     const questionCountMet = examData.questionCount >= requiredQuestionCount(requirement);
-    if (passRateMet && cardRequirementMet && questionCountMet) {
+    const withinTimeLimit = !isKyuiExamTimedOut(examData);
+    if (passRateMet && cardRequirementMet && questionCountMet && withinTimeLimit) {
         const newLevel = nextLevel;
         // 六級(rokkyu)が最高位、到達でdan_eligible
         const danEligible = newLevel === 'rokkyu';

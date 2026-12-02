@@ -16,7 +16,14 @@ import { Badge } from '@/components/ui/Badge';
 import { Heading, Text } from '@/components/ui/Typography';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { AuthRequiredState, LoadingState } from '@/components/ui/PageStates';
-import { KYUI_LEVEL_LABELS, KYUI_EXAM_CONFIG, normalizeKyuiLevel, type KyuiLevel } from '@/types/utaawase';
+import {
+  KYUI_LEVEL_LABELS,
+  KYUI_EXAM_CONFIG,
+  KYUI_ALL_CARDS_QUESTION_COUNT,
+  kyuiExamTimeLimitMinutes,
+  normalizeKyuiLevel,
+  type KyuiLevel,
+} from '@/types/utaawase';
 import type { Poem } from '@/types/poem';
 
 /** 字決まり別の札数 */
@@ -124,11 +131,11 @@ export function KyuiExamPage() {
     return allPoems.filter(p => p.kimarijiCount === config.examKimariji);
   }, [allPoems, kyuiLevel]);
 
-  /** 出題数（そのレベルの対象札数） */
+  /** 出題数（字決まり検定は対象の札すべて、全札検定は100首から50首。どの札も1回だけ出す） */
   const examQuestionCount = useMemo(() => {
     if (!kyuiLevel) return 0;
     const config = KYUI_EXAM_CONFIG[kyuiLevel];
-    if (config.examKimariji === null) return 100;
+    if (config.examKimariji === null) return KYUI_ALL_CARDS_QUESTION_COUNT;
     return KIMARIJI_POEM_COUNTS[config.examKimariji - 1];
   }, [kyuiLevel]);
 
@@ -305,8 +312,9 @@ export function KyuiExamPage() {
 
           <div className="bg-gray-50 rounded-lg p-4 mb-4">
             <ul className="text-sm text-gray-600 space-y-1">
-              <li>・{examConfig.examKimariji ? `${examConfig.examKimariji}字決まりの札のみ出題` : '全札（100首）から出題'}</li>
+              <li>・{examConfig.examKimariji ? `${examConfig.examKimariji}字決まりの札のみ出題` : `全札（100首）から${examQuestionCount}首を出題`}</li>
               <li>・全{examQuestionCount}問 / {examConfig.passRate}%以上の正答率で合格</li>
+              <li>・制限時間{kyuiExamTimeLimitMinutes(examQuestionCount)}分（超えると不合格）</li>
               <li>・合格すると{examConfig.nextLevel === 'dan' ? '段位資格を取得' : `${KYUI_LEVEL_LABELS[examConfig.nextLevel]}に昇級`}</li>
             </ul>
           </div>
@@ -440,7 +448,10 @@ export function KyuiExamPage() {
 
               {!result.promoted && (
                 <Text size="sm" color="muted">
-                  {examConfig.passRate}%以上で合格です。再挑戦できます。
+                  {result.timedOut
+                    ? `制限時間（${kyuiExamTimeLimitMinutes(totalQuestions)}分）を超えたため不合格です。`
+                    : `${examConfig.passRate}%以上で合格です。`}
+                  再挑戦できます。
                 </Text>
               )}
             </div>
