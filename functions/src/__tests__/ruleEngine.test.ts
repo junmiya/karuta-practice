@@ -12,6 +12,7 @@ import {
   validateSeasonCalendar,
   validateRuleset,
   isSeasonFrozen,
+  DEFAULT_KYUI_REQUIREMENTS,
 } from '../lib/ruleEngine';
 import type {
   SeasonCalendar,
@@ -45,17 +46,11 @@ const mockCalendar: SeasonCalendar = {
   updatedAt: ts('2026-01-01T00:00:00+09:00'),
 };
 
-// Mock ruleset
+// Mock ruleset（級位条件は新ID: minarai → shokkyu → nikyu → sankyu → yonkyu → gokyu → rokkyu）
 const mockRuleset: Ruleset = {
   version: '1.0.0',
   yamlContent: 'test',
-  kyuiRequirements: [
-    { level: 'jyukkyu', label: '十級', kimarijiFuda: 1, questionCount: 7, passRate: 80, allCards: false },
-    { level: 'kyukyu', label: '九級', kimarijiFuda: 2, questionCount: 10, passRate: 80, allCards: false },
-    { level: 'hachikyu', label: '八級', kimarijiFuda: 3, questionCount: 15, passRate: 80, allCards: false },
-    { level: 'nanakyu', label: '七級', kimarijiFuda: null, questionCount: 25, passRate: 80, allCards: false },
-    { level: 'rokkyu', label: '六級', kimarijiFuda: null, questionCount: 50, passRate: 80, allCards: true },
-  ],
+  kyuiRequirements: DEFAULT_KYUI_REQUIREMENTS,
   danRequirements: [
     { level: 'shodan', label: '初段', topRatio: 0.5, allCardsRequired: true },
     { level: 'nidan', label: '二段', topRatio: 0.33, allCardsRequired: true },
@@ -124,69 +119,46 @@ describe('determineTier', () => {
 // evaluateKyuiPromotion
 // =============================================================================
 
+/** 級位検定の結果データ（既定は 1字決まり 7問中6問正解・1分） */
+function exam(over: Partial<KyuiExamEventData> = {}): KyuiExamEventData {
+  return {
+    kimarijiFuda: 1,
+    questionCount: 7,
+    correctCount: 6,
+    totalElapsedMs: 60_000,
+    allCards: false,
+    passRate: 0,
+    passed: false,
+    ...over,
+  };
+}
+
+/** 全札検定（五級 → 六級）: 50首を出題 */
+const allCardsExam = (correctCount: number, over: Partial<KyuiExamEventData> = {}) =>
+  exam({ kimarijiFuda: null, allCards: true, questionCount: 50, correctCount, ...over });
+
 describe('evaluateKyuiPromotion', () => {
-  test('beginner → jyukkyu (pass)', () => {
-    const examData: KyuiExamEventData = {
-      kimarijiFuda: 1,
-      questionCount: 10,
-      correctCount: 9,
-      totalElapsedMs: 30000,
-      allCards: false,
-      passRate: 90,
-      passed: false,
-    };
-    const result = evaluateKyuiPromotion('beginner', examData, mockRuleset);
-    expect(result.promoted).toBe(true);
-    expect(result.newLevel).toBe('jyukkyu');
-    expect(result.danEligible).toBe(false);
+  test('minarai → shokkyu (pass: 1字決まり 7問中6問)', () => {
+    const result = evaluateKyuiPromotion('minarai', exam(), mockRuleset);
+    expect(result).toEqual({ promoted: true, newLevel: 'shokkyu', danEligible: false });
   });
 
-  test('beginner → fails (insufficient pass rate)', () => {
-    const examData: KyuiExamEventData = {
-      kimarijiFuda: 1,
-      questionCount: 10,
-      correctCount: 5,
-      totalElapsedMs: 30000,
-      allCards: false,
-      passRate: 50,
-      passed: false,
-    };
-    const result = evaluateKyuiPromotion('beginner', examData, mockRuleset);
-    expect(result.promoted).toBe(false);
-    expect(result.newLevel).toBe('beginner');
+  test('minarai → fails (insufficient pass rate: 7問中5問)', () => {
+    const result = evaluateKyuiPromotion('minarai', exam({ correctCount: 5 }), mockRuleset);
+    expect(result).toEqual({ promoted: false, newLevel: 'minarai', danEligible: false });
   });
 
-  test('nanakyu → rokkyu sets danEligible', () => {
-    const examData: KyuiExamEventData = {
-      kimarijiFuda: null,
-      questionCount: 50,
-      correctCount: 45,
-      totalElapsedMs: 60000,
-      allCards: true,
-      passRate: 90,
-      passed: false,
-    };
-    const result = evaluateKyuiPromotion('nanakyu', examData, mockRuleset);
-    expect(result.promoted).toBe(true);
-    expect(result.newLevel).toBe('rokkyu');
-    expect(result.danEligible).toBe(true);
+  test('gokyu → rokkyu sets danEligible (全札 50問中45問 = 90%)', () => {
+    const result = evaluateKyuiPromotion('gokyu', allCardsExam(45), mockRuleset);
+    expect(result).toEqual({ promoted: true, newLevel: 'rokkyu', danEligible: true });
   });
 
-  test('no skip promotion (飛び級禁止): beginner can only go to jyukkyu even if meeting higher requirements', () => {
-    // Use kimarijiFuda: 1 to match jyukkyu requirement
-    const examData: KyuiExamEventData = {
-      kimarijiFuda: 1,
-      questionCount: 100,
-      correctCount: 95,
-      totalElapsedMs: 60000,
-      allCards: false,
-      passRate: 95,
-      passed: false,
-    };
-    const result = evaluateKyuiPromotion('beginner', examData, mockRuleset);
-    // Should only promote to jyukkyu (next level), not skip
-    expect(result.promoted).toBe(true);
-    expect(result.newLevel).toBe('jyukkyu');
+  test('no skip promotion (飛び級禁止): minarai only reaches shokkyu', () => {
+    // 全札で満点でも、見習の次（初級: 1字決まり）の条件を満たさないので昇級しない
+    expect(evaluateKyuiPromotion('minarai', allCardsExam(50), mockRuleset).promoted).toBe(false);
+    // 1字決まりで満点 → 初級までの1段階だけ
+    const result = evaluateKyuiPromotion('minarai', exam({ correctCount: 7 }), mockRuleset);
+    expect(result.newLevel).toBe('shokkyu');
   });
 });
 
@@ -221,7 +193,7 @@ describe('evaluateDanPromotion', () => {
     const progress: UserProgress = {
       uid: 'test',
       nickname: 'Test',
-      kyuiLevel: 'beginner',
+      kyuiLevel: 'minarai',
       danLevel: null,
       danEligible: false,
       denLevel: null,
@@ -398,77 +370,34 @@ describe('T3: determineTier acceptance', () => {
 // =============================================================================
 
 describe('T4: kyui exam acceptance', () => {
-  test('accuracy_min met → 1 step promotion only', () => {
-    const examData: KyuiExamEventData = {
-      kimarijiFuda: 1,
-      questionCount: 7,
-      correctCount: 6, // 85.7% > 80%
-      totalElapsedMs: 30000,
-      allCards: false,
-      passRate: 85.7,
-      passed: false,
-    };
-    const result = evaluateKyuiPromotion('beginner', examData, mockRuleset);
-    expect(result.promoted).toBe(true);
-    expect(result.newLevel).toBe('jyukkyu');
+  test('accuracy_min met → 1 step promotion only (shokkyu → nikyu: 2字決まり 42問中34問)', () => {
+    const result = evaluateKyuiPromotion('shokkyu', exam({ kimarijiFuda: 2, questionCount: 42, correctCount: 34 }), mockRuleset);
+    expect(result).toEqual({ promoted: true, newLevel: 'nikyu', danEligible: false });
   });
 
-  test('accuracy below min → no promotion', () => {
-    const examData: KyuiExamEventData = {
-      kimarijiFuda: 1,
-      questionCount: 10,
-      correctCount: 7, // 70% < 80%
-      totalElapsedMs: 30000,
-      allCards: false,
-      passRate: 70,
-      passed: false,
-    };
-    const result = evaluateKyuiPromotion('beginner', examData, mockRuleset);
+  test('accuracy below min → no promotion (42問中33問 = 78.6%)', () => {
+    const result = evaluateKyuiPromotion('shokkyu', exam({ kimarijiFuda: 2, questionCount: 42, correctCount: 33 }), mockRuleset);
     expect(result.promoted).toBe(false);
+    expect(result.newLevel).toBe('shokkyu');
   });
 
-  test('insufficient questionCount → no promotion', () => {
-    const examData: KyuiExamEventData = {
-      kimarijiFuda: 1,
-      questionCount: 5, // need 7 for jyukkyu
-      correctCount: 5, // 100%
-      totalElapsedMs: 30000,
-      allCards: false,
-      passRate: 100,
-      passed: false,
-    };
-    const result = evaluateKyuiPromotion('beginner', examData, mockRuleset);
+  test('insufficient questionCount → no promotion (2字決まりは10問以上)', () => {
+    const result = evaluateKyuiPromotion('shokkyu', exam({ kimarijiFuda: 2, questionCount: 9, correctCount: 9 }), mockRuleset);
     expect(result.promoted).toBe(false);
   });
 
   test('rokkyu is max level → no further promotion', () => {
-    const examData: KyuiExamEventData = {
-      kimarijiFuda: null,
-      questionCount: 100,
-      correctCount: 100,
-      totalElapsedMs: 60000,
-      allCards: true,
-      passRate: 100,
-      passed: false,
-    };
-    const result = evaluateKyuiPromotion('rokkyu', examData, mockRuleset);
-    expect(result.promoted).toBe(false);
-    expect(result.newLevel).toBe('rokkyu');
-    expect(result.danEligible).toBe(true); // already at rokkyu
+    const result = evaluateKyuiPromotion('rokkyu', allCardsExam(50), mockRuleset);
+    expect(result).toEqual({ promoted: false, newLevel: 'rokkyu', danEligible: true });
   });
 
-  test('nanakyu → rokkyu requires allCards=true', () => {
-    const examData: KyuiExamEventData = {
-      kimarijiFuda: null,
-      questionCount: 50,
-      correctCount: 50,
-      totalElapsedMs: 60000,
-      allCards: false, // requirement is allCards: true
-      passRate: 100,
-      passed: false,
-    };
-    const result = evaluateKyuiPromotion('nanakyu', examData, mockRuleset);
+  test('gokyu → rokkyu requires allCards=true', () => {
+    const result = evaluateKyuiPromotion('gokyu', allCardsExam(50, { allCards: false }), mockRuleset);
     expect(result.promoted).toBe(false);
+  });
+
+  test('gokyu → rokkyu fails below 90% (50問中44問)', () => {
+    expect(evaluateKyuiPromotion('gokyu', allCardsExam(44), mockRuleset).promoted).toBe(false);
   });
 });
 

@@ -11,6 +11,9 @@ export interface KyuiExamResult {
   currentLevel: string;
   danEligible: boolean;
   passRate: number;
+  /** 制限時間を超えたため不合格 */
+  timedOut?: boolean;
+  timeLimitMs?: number;
 }
 
 export async function submitKyuiExam(params: {
